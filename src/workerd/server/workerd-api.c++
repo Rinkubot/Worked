@@ -267,6 +267,7 @@ struct WorkerdApi::Impl final {
           jsgConfig(jsg::JsgConfig{
             .noSubstituteNull = features.getNoSubstituteNull(),
             .unwrapCustomThenables = features.getUnwrapCustomThenables(),
+            .iterableTypeSupport = features.getIterableTypeSupport(),
           }) {}
     operator const CompatibilityFlags::Reader() const {
       return features;

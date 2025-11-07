@@ -1216,4 +1216,18 @@ struct CompatibilityFlags @0x8f8c1b68151b6cef {
     $compatDisableFlag("disable_streams_nodejs_v24_compat")
     $impliedByAfterDate(name = "nodeJsCompat", date = "2025-11-15");
   # Enables breaking changes to Node.js streams done with the release of Node.js v24.
+
+  iterableTypeSupport @144 :Bool
+    $compatEnableFlag("iterable_type_support")
+    $compatDisableFlag("no_iterable_type_support")
+    $compatEnableDate("2025-12-15");
+  # Enables passing sync and async iterables as the body of fetch Request or Response.
+  # Previously, sync iterables like Arrays would be accepted but stringified, and async
+  # iterables would be treated as regular objects and not iterated over at all. With this
+  # flag enabled, sync and async iterables will be properly iterated over and their values
+  # used as the body of the request or response.
+  # The actual compat flag enables the specific AsyncGeneratorIgoringStrings type wrapper
+  # that allows this behavior and allows sync Generator and AsyncGenerator objects to be
+  # included in kj::OneOf declarations safely with strings and other types. When enabled,
+  # strings are ignored but Arrays will be treated as iterables and not stringified as before.
 }
