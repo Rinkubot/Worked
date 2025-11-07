@@ -1785,7 +1785,12 @@ Worker::Worker(kj::Own<const Script> scriptParam,
                         // Historically, non-class-based handlers reused the same ctx object for all requests.
                         // This was an accident, but some Workers depend on it.
                         // Newer worker with the unique_ctx_per_invocation will allocate a new ctx for every request.
-                        obj.ctx = js.alloc<api::ExecutionContext>(lock, jsg::JsValue(ctxExports));
+                        auto ctx = js.alloc<api::ExecutionContext>(lock, jsg::JsValue(ctxExports));
+                        // Store reference for unload event dispatching (if IoContext exists)
+                        if (IoContext::hasCurrent()) {
+                          IoContext::current().executionContext = ctx.addRef();
+                        }
+                        obj.ctx = kj::mv(ctx);
 
                         // Python Workers append all durable objects, worker entrypoint and workflow
                         // entrypoint classes in the pythonEntrypoints named export.
@@ -2150,10 +2155,13 @@ kj::Maybe<kj::Own<api::ExportedHandler>> Worker::Lock::getExportedHandler(
   auto getHandlerFromEntrypointClass =
       [&](EntrypointClass& cls) -> kj::Maybe<kj::Own<api::ExportedHandler>> {
     jsg::Lock& js = *this;
-    auto handler = kj::heap(cls(js,
-        js.alloc<api::ExecutionContext>(js,
-            jsg::JsValue(KJ_ASSERT_NONNULL(worker.impl->ctxExports).getHandle(js)), props.toJs(js)),
-        KJ_ASSERT_NONNULL(worker.impl->env).addRef(js)));
+    auto ctx = js.alloc<api::ExecutionContext>(js,
+            jsg::JsValue(KJ_ASSERT_NONNULL(worker.impl->ctxExports).getHandle(js)), props.toJs(js));
+    // Store reference for unload event dispatching (if IoContext exists)
+    if (IoContext::hasCurrent()) {
+      IoContext::current().executionContext = ctx.addRef();
+    }
+    auto handler = kj::heap(cls(js, kj::mv(ctx), KJ_ASSERT_NONNULL(worker.impl->env).addRef(js)));
 
     // HACK: We set handler.env and handler.ctx to undefined because we already passed the real
     //   env and ctx into the constructor, and we want the handler methods to act like they take
@@ -2168,8 +2176,13 @@ kj::Maybe<kj::Own<api::ExportedHandler>> Worker::Lock::getExportedHandler(
     jsg::Lock& js = *this;
     if (!FeatureFlags::get(js).getReuseCtxAcrossNonclassEvents()) {
       api::ExportedHandler constructedHandler = h.clone(js);
-      constructedHandler.ctx = js.alloc<api::ExecutionContext>(js,
+      auto ctx = js.alloc<api::ExecutionContext>(js,
           jsg::JsValue(KJ_ASSERT_NONNULL(worker.impl->ctxExports).getHandle(js)), props.toJs(js));
+      // Store reference for unload event dispatching (if IoContext exists)
+      if (IoContext::hasCurrent()) {
+        IoContext::current().executionContext = ctx.addRef();
+      }
+      constructedHandler.ctx = kj::mv(ctx);
       return kj::heap(kj::mv(constructedHandler));
     }
     return fakeOwn(h);
@@ -3725,6 +3738,9 @@ kj::Promise<void> Worker::Actor::ensureConstructedImpl(IoContext& context, Actor
           impl->props.toJs(js), kj::mv(storage), kj::mv(impl->container), containerRunning,
           impl->facetManager);
 
+      // Store reference for unload event dispatching
+      durableObjectState = ctx.addRef();
+
       auto handler =
           info.cls(lock, ctx.addRef(), KJ_ASSERT_NONNULL(lock.getWorker().impl->env).addRef(js));
 
@@ -3777,9 +3793,13 @@ void Worker::Actor::shutdown(uint16_t reasonCode, kj::Maybe<const kj::Exception&
   KJ_IF_SOME(r, impl->ioContext) {
     impl->metrics->shutdown(reasonCode, r.get()->getLimitEnforcer());
 
-    // Dispatch unload event for DurableObjectState if one was attached
-    KJ_IF_SOME(handler, onUnload) {
-      worker->runInUnloadScope(kj::mv(handler));
+    // Dispatch unload event on DurableObjectState if it was attached
+    KJ_IF_SOME(state, durableObjectState) {
+      worker->runInUnloadScope([state = kj::mv(state)](Worker::Lock& lock) mutable {
+        jsg::Lock& js = lock;
+        auto event = js.alloc<api::Event>("unload"_kjc);
+        state->dispatchEvent(js, kj::mv(event));
+      });
     }
   } else {
     // The actor was shut down before the IoContext was even constructed, so no metrics are

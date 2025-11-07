@@ -560,7 +560,7 @@ class WebSocketRequestResponsePair: public jsg::Object {
 };
 
 // The type passed as the first parameter to durable object class's constructor.
-class DurableObjectState: public jsg::Object {
+class DurableObjectState: public EventTarget {
  public:
   DurableObjectState(jsg::Lock& js,
       Worker::Actor::Id actorId,
@@ -571,10 +571,9 @@ class DurableObjectState: public jsg::Object {
       bool containerRunning,
       kj::Maybe<Worker::Actor::FacetManager&> facetManager);
 
-  void waitUntil(kj::Promise<void> promise);
+  static jsg::Ref<DurableObjectState> constructor() = delete;
 
-  jsg::Optional<jsg::Function<void()>> getOnUnload(jsg::Lock& js);
-  void setOnUnload(jsg::Function<void()> onUnload);
+  void waitUntil(kj::Promise<void> promise);
 
   jsg::JsValue getExports(jsg::Lock& js) {
     return exports.getHandle(js);
@@ -659,8 +658,8 @@ class DurableObjectState: public jsg::Object {
   kj::Array<kj::StringPtr> getTags(jsg::Lock& js, jsg::Ref<api::WebSocket> ws);
 
   JSG_RESOURCE_TYPE(DurableObjectState, CompatibilityFlags::Reader flags) {
+    JSG_INHERIT(EventTarget);
     JSG_METHOD(waitUntil);
-    JSG_PROTOTYPE_PROPERTY(onunload, getOnUnload, setOnUnload);
     if (flags.getEnableCtxExports()) {
       JSG_LAZY_INSTANCE_PROPERTY(exports, getExports);
     }
@@ -697,7 +696,6 @@ class DurableObjectState: public jsg::Object {
         readonly exports: Cloudflare.Exports;
         readonly id: DurableObjectId;
         readonly storage: DurableObjectStorage;
-        onunload: () => void;
         blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
       });
     } else {
@@ -706,7 +704,6 @@ class DurableObjectState: public jsg::Object {
         readonly props: Props;
         readonly id: DurableObjectId;
         readonly storage: DurableObjectStorage;
-        onunload: () => void;
         blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
       });
     }

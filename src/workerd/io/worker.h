@@ -1005,7 +1005,8 @@ class Worker::Actor final: public kj::Refcounted {
 
   kj::Own<Worker::Actor> addRef();
 
-  kj::Maybe<jsg::Function<void()>> onUnload;
+  // Reference to the DurableObjectState for this actor, used to dispatch unload events
+  kj::Maybe<jsg::Ref<api::DurableObjectState>> durableObjectState;
 
  private:
   kj::Promise<WorkerInterface::ScheduleAlarmResult> handleAlarm(kj::Date scheduledTime);

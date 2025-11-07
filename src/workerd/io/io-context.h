@@ -971,7 +971,8 @@ class IoContext final: public kj::Refcounted, private kj::TaskSet::ErrorHandler 
   void pumpMessageLoop();
 
   // Unload event listener to be executed when IoContext is destroyed
-  kj::Maybe<jsg::Function<void()>> onUnload;
+  // Reference to the ExecutionContext for this request, used to dispatch unload events
+  kj::Maybe<jsg::Ref<api::ExecutionContext>> executionContext;
 
  private:
   ThreadContext& thread;

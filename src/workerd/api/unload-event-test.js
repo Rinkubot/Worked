@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 export class TestActor extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.onunload = () => {
+    ctx.addEventListener('unload', () => {
       console.log('ACTOR UNLOAD FIRED');
       let p1 = new Promise((resolve) => setTimeout(resolve));
       let p2 = fetch('https://placeholder/test');
@@ -15,7 +15,7 @@ export class TestActor extends DurableObject {
         throw new Error('unexpected io');
       });
       throw new Error('actor unload error');
-    };
+    });
   }
   async fetch() {
     return new Response('actor ok');
@@ -24,7 +24,7 @@ export class TestActor extends DurableObject {
 
 export const unloadEventTest = {
   async test(req, env, ctx) {
-    ctx.onunload = () => {
+    ctx.addEventListener('unload', () => {
       queueMicrotask(() => {
         console.log('NEVER');
       });
@@ -34,7 +34,7 @@ export const unloadEventTest = {
         throw new Error('unexpected io');
       });
       throw new Error('handler error');
-    };
+    });
     console.log('Fetching');
     const resp = await env.SERVICE.fetch(
       new Request('https://placeholder/test')
@@ -48,9 +48,9 @@ export const unloadEventTest = {
 
 export const actorUnloadEventTest = {
   async test(req, env, ctx) {
-    ctx.onunload = () => {
+    ctx.addEventListener('unload', () => {
       console.log('ACTOR TEST UNLOAD FIRED');
-    };
+    });
     const id = env.TEST_ACTOR.idFromName('test');
     const actor = env.TEST_ACTOR.get(id);
     const resp = await actor.fetch(new Request('https://placeholder/test'));
@@ -60,34 +60,32 @@ export const actorUnloadEventTest = {
   },
 };
 
-// Test that storage writes in unload handlers are blocked
 let pastCtx;
-let storedOnUnload;
-let storageUnloadCount = 0;
 export class StorageUnloadActor extends DurableObject {
+  storageHandler = () => {
+    console.log('STORAGE UNLOAD HANDLER FIRED');
+    this.ctx.storage.put('unload-key', 'unload-value').catch((e) => {
+      console.log('NEVER'); // (microtasks cleared)
+    });
+  };
+
+  replacementHandler = () => {
+    console.log('REPLACEMENT HANDLER FIRED');
+  };
+
   constructor(ctx, env) {
     super(ctx, env);
 
-    // second run ctx check
     if (pastCtx) {
-      console.log('past ctx onunload check');
-      assert.strictEqual(ctx.onunload, undefined);
+      console.log('past ctx is different instance');
+      assert.notStrictEqual(ctx, pastCtx);
     } else {
       pastCtx = ctx;
     }
 
-    ctx.onunload = () => {
-      // Only log the first unload to avoid flaky test output from timing differences
-      if (storageUnloadCount === 0) {
-        console.log('STORAGE UNLOAD HANDLER FIRED');
-        storageUnloadCount++;
-      }
-      ctx.storage.put('unload-key', 'unload-value').catch((e) => {
-        console.log('NEVER'); // (microtasks cleared)
-      });
-    };
-    storedOnUnload = ctx.onunload;
+    ctx.addEventListener('unload', this.storageHandler);
   }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/check') {
@@ -98,9 +96,10 @@ export class StorageUnloadActor extends DurableObject {
         return new Response('write persisted: ' + value);
       }
     }
-    if (url.pathname === '/same-ref') {
-      assert.strictEqual(this.ctx.onunload, storedOnUnload);
-      return new Response('same reference');
+    if (url.pathname === '/remove-listener') {
+      this.ctx.removeEventListener('unload', this.storageHandler);
+      this.ctx.addEventListener('unload', this.replacementHandler);
+      return new Response('listener removed and replaced');
     }
     return new Response('storage actor ok');
   }
@@ -111,24 +110,25 @@ export const storageUnloadTest = {
     const id = env.STORAGE_UNLOAD_ACTOR.idFromName('storage-test');
     const actor = env.STORAGE_UNLOAD_ACTOR.get(id);
 
-    // First request
     const resp1 = await actor.fetch(new Request('https://placeholder/test'));
     const body1 = await resp1.text();
     assert.strictEqual(body1, 'storage actor ok');
     console.log('Storage test: first request complete');
 
-    // Second request to same actor instance - verify same onunload reference
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
     const resp2 = await actor.fetch(
-      new Request('https://placeholder/same-ref')
+      new Request('https://placeholder/remove-listener')
     );
     const body2 = await resp2.text();
-    assert.strictEqual(body2, 'same reference');
+    assert.strictEqual(body2, 'listener removed and replaced');
+    console.log('Storage test: listener removed and replaced');
 
-    // Wait for actor to unload
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
-    // Third request to check unload write did not persist
-    const resp3 = await actor.fetch(new Request('https://placeholder/check'));
+    const resp3 = await actor.fetch(
+      new Request('https://placeholder/check')
+    );
     const body3 = await resp3.text();
     assert.strictEqual(body3, 'write was blocked');
   },
@@ -139,27 +139,25 @@ export default {
   async fetch(req, env, ctx) {
     console.log('Fetch');
 
-    // Second request - verify onunload from previous request is not accessible
     if (pastWorkerCtx) {
-      console.log('past worker ctx onunload check');
-      assert.strictEqual(pastWorkerCtx.onunload, undefined);
+      assert.notStrictEqual(ctx, pastWorkerCtx);
+      console.log('past worker ctx is different instance');
     } else {
       pastWorkerCtx = ctx;
     }
 
-    ctx.onunload = () => {
+    ctx.addEventListener('unload', () => {
       queueMicrotask(() => {
         console.log('NEVER');
       });
       console.log('FETCH UNLOAD FIRED');
-    };
+    });
     return new Response('ok');
   },
 };
 
 export const workerOnUnloadTest = {
   async test(req, env, ctx) {
-    // First request
     const resp1 = await env.SERVICE.fetch(
       new Request('https://placeholder/test1')
     );
@@ -167,12 +165,11 @@ export const workerOnUnloadTest = {
     assert.strictEqual(body1, 'ok');
     console.log('Worker test: first request complete');
 
-    // Second request - should not see onunload from first request
     const resp2 = await env.SERVICE.fetch(
       new Request('https://placeholder/test2')
     );
     const body2 = await resp2.text();
     assert.strictEqual(body2, 'ok');
-    console.log('Worker test: verified onunload not persisted');
+    console.log('Worker test: verified each request gets new ctx');
   },
 };
