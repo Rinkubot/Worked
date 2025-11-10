@@ -2179,7 +2179,7 @@ class Server::WorkerService final: public Service,
           kj::none /* scriptId */, kj::none /* stableId */, kj::none /* scriptName */,
           kj::none /* scriptVersion */, kj::none /* dispatchNamespace */, nullptr /* scriptTags */,
           mapCopyString(entrypointName) /* entrypoint */, kj::none /* durableObjectId */,
-          kj::mv(tailStreamWriter));
+          kj::mv(tailStreamWriter), legacyTailWorkers.size() > 0);
 
       // When the tracer is complete, deliver the traces to both the parent
       // and the legacy tail workers. We do NOT want to attach the tracer to the

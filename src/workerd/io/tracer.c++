@@ -91,13 +91,14 @@ kj::Own<WorkerTracer> PipelineTracer::makeWorkerTracer(PipelineLogLevel pipeline
     kj::Array<kj::String> scriptTags,
     kj::Maybe<kj::String> entrypoint,
     kj::Maybe<kj::String> durableObjectId,
-    kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter) {
+    kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter,
+    bool hasLTW) {
   auto trace = kj::refcounted<Trace>(kj::mv(stableId), kj::mv(scriptName), kj::mv(scriptVersion),
       kj::mv(dispatchNamespace), kj::mv(scriptId), kj::mv(scriptTags), kj::mv(entrypoint),
       executionModel, kj::mv(durableObjectId));
   traces.add(kj::addRef(*trace));
   return kj::refcounted<WorkerTracer>(
-      addRefToThis(), kj::mv(trace), pipelineLogLevel, kj::mv(maybeTailStreamWriter));
+      addRefToThis(), kj::mv(trace), pipelineLogLevel, kj::mv(maybeTailStreamWriter), hasLTW);
 }
 
 void PipelineTracer::addTrace(rpc::Trace::Reader reader) {
@@ -111,20 +112,32 @@ void PipelineTracer::addTailStreamWriter(kj::Own<tracing::TailStreamWriter>&& wr
 WorkerTracer::WorkerTracer(kj::Rc<PipelineTracer> parentPipeline,
     kj::Own<Trace> trace,
     PipelineLogLevel pipelineLogLevel,
-    kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter)
+    kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter,
+    bool hasLTW)
     : pipelineLogLevel(pipelineLogLevel),
       trace(kj::mv(trace)),
       parentPipeline(kj::mv(parentPipeline)),
-      maybeTailStreamWriter(kj::mv(maybeTailStreamWriter)) {}
+      maybeTailStreamWriter(kj::mv(maybeTailStreamWriter)),
+      hasLTW(hasLTW) {
+  // If log level is none, we should not be creating an STW (we don't provide automated
+  // tracing in that case), and we should have LTW tracers available (otherwise we can skip
+  // setting up a WorkerTracer entirely).
+  if (pipelineLogLevel == PipelineLogLevel::NONE) {
+    KJ_ASSERT(maybeTailStreamWriter == kj::none);
+    KJ_ASSERT(hasLTW);
+  }
+}
 
-WorkerTracer::WorkerTracer(PipelineLogLevel pipelineLogLevel, ExecutionModel executionModel)
+/*WorkerTracer::WorkerTracer(PipelineLogLevel pipelineLogLevel, ExecutionModel executionModel)
     : pipelineLogLevel(pipelineLogLevel),
       trace(kj::refcounted<Trace>(
-          kj::none, kj::none, kj::none, kj::none, kj::none, nullptr, kj::none, executionModel)) {}
+          kj::none, kj::none, kj::none, kj::none, kj::none, nullptr, kj::none, executionModel)) {}*/
 
 WorkerTracer::~WorkerTracer() noexcept(false) {
   // Report the outcome event, which should have been delivered by now.
 
+  KJ_ASSERT(pipelineLogLevel != PipelineLogLevel::NONE || maybeTailStreamWriter == kj::none);
+  KJ_ASSERT(pipelineLogLevel != PipelineLogLevel::NONE || hasLTW);
   // Do not attempt to report an outcome event if logging is disabled, as with other event types.
   if (pipelineLogLevel == PipelineLogLevel::NONE) {
     return;

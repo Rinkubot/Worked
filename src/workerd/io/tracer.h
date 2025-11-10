@@ -67,7 +67,8 @@ class PipelineTracer: public kj::Refcounted {
       kj::Array<kj::String> scriptTags,
       kj::Maybe<kj::String> entrypoint,
       kj::Maybe<kj::String> durableObjectId,
-      kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter);
+      kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter,
+      bool hasLTW);
 
   // Adds a trace from the contents of `reader` this is used in sharded workers to send traces back
   // to the host where tracing was initiated.
@@ -172,8 +173,10 @@ class WorkerTracer final: public BaseTracer {
   explicit WorkerTracer(kj::Rc<PipelineTracer> parentPipeline,
       kj::Own<Trace> trace,
       PipelineLogLevel pipelineLogLevel,
-      kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter);
-  explicit WorkerTracer(PipelineLogLevel pipelineLogLevel, ExecutionModel executionModel);
+      kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter,
+      bool hasLTW);
+  // TODO: Do we need this constructor?
+  //explicit WorkerTracer(PipelineLogLevel pipelineLogLevel, ExecutionModel executionModel);
   virtual ~WorkerTracer() noexcept(false);
   KJ_DISALLOW_COPY_AND_MOVE(WorkerTracer);
 
@@ -231,5 +234,6 @@ class WorkerTracer final: public BaseTracer {
   kj::Maybe<kj::Rc<PipelineTracer>> parentPipeline;
 
   kj::Maybe<kj::Own<tracing::TailStreamWriter>> maybeTailStreamWriter;
+  bool hasLTW;
 };
 }  // namespace workerd
