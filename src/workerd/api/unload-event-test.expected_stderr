@@ -1,2 +1,2 @@
-workerd/io/worker.c++:1101: info: uncaught exception; desc = Error: actor unload error
-workerd/io/worker.c++:1101: info: uncaught exception; desc = Error: handler error
+workerd/io/worker.c++:***: info: uncaught exception; desc = Error: actor unload error
+workerd/io/worker.c++:***: info: uncaught exception; desc = Error: handler error

@@ -31,8 +31,8 @@ grep -vE "\[ PASS \]|\[ FAIL \]|\[ TEST \]" "$ACTUAL_STDERR" > "$FILTERED_STDERR
 # Compare stderr with expected output FIRST
 if [[ -f "$EXPECTED_STDERR" ]]; then
     echo "Comparing stderr..."
-    EXPECTED_STDERR_CONTENT=$(tr -d '\r' < "$EXPECTED_STDERR")
-    if ! diff -u <(echo "$EXPECTED_STDERR_CONTENT") <(tr -d '\r' < "$FILTERED_STDERR") 2>/dev/null; then
+    if ! diff -u <(normalize_line_numbers "$EXPECTED_STDERR" | tr -d '\r') \
+                 <(normalize_line_numbers "$FILTERED_STDERR" | tr -d '\r') 2>/dev/null; then
         echo "FAIL: stderr does not match expected output"
         echo "STDOUT:"
         cat "$ACTUAL_STDOUT"
