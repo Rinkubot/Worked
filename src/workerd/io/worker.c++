@@ -3811,7 +3811,7 @@ void Worker::Actor::shutdown(uint16_t reasonCode, kj::Maybe<const kj::Exception&
 
     // Dispatch unload event on DurableObjectState if it was attached
     KJ_IF_SOME(state, durableObjectState) {
-      worker->runInUnloadScope([state = kj::mv(state)](jsg::Lock& js) mutable {
+      worker->runInUnloadScope([state = state.addRef()](jsg::Lock& js) mutable {
         auto event = js.alloc<api::Event>("unload"_kjc);
         state->dispatchEvent(js, kj::mv(event));
       });
