@@ -7,6 +7,7 @@ past ctx is different instance
 Storage test: listener removed and replaced
 REPLACEMENT HANDLER FIRED
 past ctx is different instance
+STORAGE UNLOAD HANDLER FIRED
 Fetching
 Fetch
 Fetched

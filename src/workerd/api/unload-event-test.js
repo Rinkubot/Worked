@@ -129,6 +129,9 @@ export const storageUnloadTest = {
     const resp3 = await actor.fetch(new Request('https://placeholder/check'));
     const body3 = await resp3.text();
     assert.strictEqual(body3, 'write was blocked');
+
+    // Wait for actor to be evicted and fire its unload handler before exiting the test
+    await new Promise((resolve) => setTimeout(resolve, 150));
   },
 };
 

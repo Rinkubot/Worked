@@ -28,6 +28,11 @@ fi
 # Remove [ PASS ] [ TEST ] [ FAIL ] lines from stderr
 grep -vE "\[ PASS \]|\[ FAIL \]|\[ TEST \]" "$ACTUAL_STDERR" > "$FILTERED_STDERR" || true
 
+# Normalize line numbers in output (e.g. worker:456: -> worker:***:)
+normalize_line_numbers() {
+    sed -E 's/:[0-9]+:/:***:/g' "$1"
+}
+
 # Compare stderr with expected output FIRST
 if [[ -f "$EXPECTED_STDERR" ]]; then
     echo "Comparing stderr..."
@@ -43,11 +48,6 @@ elif [[ -s "$FILTERED_STDERR" ]]; then
     cat "$FILTERED_STDERR"
     exit 1
 fi
-
-# Normalize line numbers in output (e.g. worker:456: -> worker:***:)
-normalize_line_numbers() {
-    sed -E 's/:[0-9]+:/:***:/g' "$1"
-}
 
 # Compare stdout with expected output (normalize line endings for cross-platform compatibility)
 echo "Comparing stdout..."
