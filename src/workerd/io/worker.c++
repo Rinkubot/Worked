@@ -1851,31 +1851,47 @@ Worker::Worker(kj::Own<const Script> scriptParam,
   });
 }
 
-void Worker::runInUnloadScope(kj::Function<void(Lock&)> func) const {
-  runInLockScope(Lock::TakeSynchronously(kj::none), [&](Lock& lock) {
-    JSG_WITHIN_CONTEXT_SCOPE(lock, lock.getContext(), [&](jsg::Lock& js) {
-      // Run the unload handler without an IoContext
-      {
-        SuppressIoContextScope suppressIo;
-        js.tryCatch([&] { func(lock); }, [&](jsg::Value exception) {
-          // Log the exception
-          js.reportError(jsg::JsValue(exception.getHandle(js)));
-        });
-      }
+void Worker::runInUnloadScope(kj::Function<void(jsg::Lock&)> func) const {
+  KJ_IF_SOME(existingLock, jsg::Lock::tryGet()) {
+    // We already have a lock, use it directly (typically for facets.delete() shutdown).
+    {
+      SuppressIoContextScope suppressIo;
+      existingLock.tryCatch([&] { func(existingLock); }, [&](jsg::Value exception) {
+        // Log the exception
+        existingLock.reportError(jsg::JsValue(exception.getHandle(existingLock)));
+      });
+    }
 
-      // Clear any microtasks that were queued during the unload handler.
-      // terminateNextExecution() causes runMicrotasks() to immediately dequeue and cancel
-      // all pending microtasks without executing them. We need a tryCatch to handle
-      // the termination exception state.
-      js.terminateNextExecution();
-      v8::TryCatch tryCatch(lock.getIsolate());
-      js.runMicrotasks();
-      if (tryCatch.HasCaught()) {
-        KJ_ASSERT(tryCatch.HasTerminated());
-        tryCatch.Reset();
-      }
+    // Skip terminate of next execution since facets.delete() has more actors to process.
+    // This means microtasks and IO _may_ run, since we are at the whim of facet destructor
+    // semantics here.
+  } else {
+    // Need to acquire a new lock
+    runInLockScope(Lock::TakeSynchronously(kj::none), [&](Lock& lock) {
+      JSG_WITHIN_CONTEXT_SCOPE(lock, lock.getContext(), [&](jsg::Lock& js) {
+        // Run the unload handler without an IoContext
+        {
+          SuppressIoContextScope suppressIo;
+          js.tryCatch([&] { func(js); }, [&](jsg::Value exception) {
+            // Log the exception
+            js.reportError(jsg::JsValue(exception.getHandle(js)));
+          });
+        }
+
+        // Clear any microtasks that were queued during the unload handler.
+        // terminateNextExecution() causes runMicrotasks() to immediately dequeue and cancel
+        // all pending microtasks without executing them. We need a tryCatch to handle
+        // the termination exception state.
+        js.terminateNextExecution();
+        v8::TryCatch tryCatch(lock.getIsolate());
+        js.runMicrotasks();
+        if (tryCatch.HasCaught()) {
+          KJ_ASSERT(tryCatch.HasTerminated());
+          tryCatch.Reset();
+        }
+      });
     });
-  });
+  }
 }
 
 Worker::~Worker() noexcept(false) {
@@ -3795,8 +3811,7 @@ void Worker::Actor::shutdown(uint16_t reasonCode, kj::Maybe<const kj::Exception&
 
     // Dispatch unload event on DurableObjectState if it was attached
     KJ_IF_SOME(state, durableObjectState) {
-      worker->runInUnloadScope([state = kj::mv(state)](Worker::Lock& lock) mutable {
-        jsg::Lock& js = lock;
+      worker->runInUnloadScope([state = kj::mv(state)](jsg::Lock& js) mutable {
         auto event = js.alloc<api::Event>("unload"_kjc);
         state->dispatchEvent(js, kj::mv(event));
       });

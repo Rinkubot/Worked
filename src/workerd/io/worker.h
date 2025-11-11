@@ -187,7 +187,7 @@ class Worker: public kj::AtomicRefcounted {
 
   // Helper for running unload handlers. Acquires a synchronous lock, executes the callback
   // with SuppressIoContextScope, then clears any queued microtasks.
-  void runInUnloadScope(kj::Function<void(Lock&)> func) const;
+  void runInUnloadScope(kj::Function<void(jsg::Lock&)> func) const;
 
   class AsyncLock;
 

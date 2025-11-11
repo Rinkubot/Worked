@@ -587,8 +587,7 @@ class IoContext::PendingEvent: public kj::Refcounted {
 IoContext::~IoContext() noexcept(false) {
   // Dispatch unload event on ExecutionContext if it was attached
   KJ_IF_SOME(ctx, executionContext) {
-    worker->runInUnloadScope([ctx = kj::mv(ctx)](Worker::Lock& lock) mutable {
-      jsg::Lock& js = lock;
+    worker->runInUnloadScope([ctx = kj::mv(ctx)](jsg::Lock& js) mutable {
       auto event = js.alloc<api::Event>("unload"_kjc);
       ctx->dispatchEvent(js, kj::mv(event));
     });
