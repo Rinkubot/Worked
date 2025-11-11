@@ -486,10 +486,9 @@ declare const Cloudflare: Cloudflare;
 declare const origin: string;
 declare const navigator: Navigator;
 interface TestController {}
-interface ExecutionContext<Props = unknown> {
+interface ExecutionContext<Props = unknown> extends EventTarget {
   waitUntil(promise: Promise<any>): void;
   passThroughOnException(): void;
-  onunload: () => void;
   readonly exports: Cloudflare.Exports;
   readonly props: Props;
   abort(reason?: any): void;
@@ -648,9 +647,8 @@ interface DurableObjectNamespaceGetDurableObjectOptions {
 interface DurableObjectClass<
   _T extends Rpc.DurableObjectBranded | undefined = undefined,
 > {}
-interface DurableObjectState<Props = unknown> {
+interface DurableObjectState<Props = unknown> extends EventTarget {
   waitUntil(promise: Promise<any>): void;
-  onunload: () => void;
   readonly exports: Cloudflare.Exports;
   readonly props: Props;
   readonly id: DurableObjectId;
