@@ -126,9 +126,7 @@ export const storageUnloadTest = {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const resp3 = await actor.fetch(
-      new Request('https://placeholder/check')
-    );
+    const resp3 = await actor.fetch(new Request('https://placeholder/check'));
     const body3 = await resp3.text();
     assert.strictEqual(body3, 'write was blocked');
   },
