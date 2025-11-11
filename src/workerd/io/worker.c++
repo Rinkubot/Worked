@@ -3810,10 +3810,14 @@ void Worker::Actor::shutdown(uint16_t reasonCode, kj::Maybe<const kj::Exception&
     impl->metrics->shutdown(reasonCode, r.get()->getLimitEnforcer());
 
     // Dispatch unload event on DurableObjectState if it was attached
-    KJ_IF_SOME(state, durableObjectState) {
-      worker->runInUnloadScope([state = state.addRef()](jsg::Lock& js) mutable {
-        auto event = js.alloc<api::Event>("unload"_kjc);
-        state->dispatchEvent(js, kj::mv(event));
+    if (durableObjectState != kj::none) {
+      worker->runInUnloadScope([this](jsg::Lock& js) mutable {
+        // Create a ref inside the lock scope
+        KJ_IF_SOME(state, durableObjectState) {
+          auto stateRef = state.addRef();
+          auto event = js.alloc<api::Event>("unload"_kjc);
+          stateRef->dispatchEvent(js, kj::mv(event));
+        }
       });
     }
   } else {
