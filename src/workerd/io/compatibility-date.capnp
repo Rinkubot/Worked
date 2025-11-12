@@ -1221,4 +1221,11 @@ struct CompatibilityFlags @0x8f8c1b68151b6cef {
     $compatDisableFlag("disable_python_check_rng_state")
     $experimental;
 
+  enableImportableExports @145 :Bool
+      $compatEnableFlag("enable_importable_exports")
+      $compatDisableFlag("disable_importable_exports")
+      $compatEnableDate("2025-12-16");
+  # When enabled, `import { exports } from 'cloudflare:workers'` will provide access
+  # to the worker's module exports.
+
 }

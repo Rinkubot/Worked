@@ -36,4 +36,10 @@ jsg::JsRef<jsg::JsValue> EnvModule::withEnv(
   });
 }
 
+kj::Maybe<jsg::JsObject> ExportsModule::getCurrent(jsg::Lock& js) {
+  return js.getWorkerExports().map([&](const jsg::V8Ref<v8::Object>& val) -> jsg::JsObject {
+    return jsg::JsObject(val.getHandle(js));
+  });
+}
+
 }  // namespace workerd::api
