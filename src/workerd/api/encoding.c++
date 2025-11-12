@@ -4,6 +4,7 @@
 
 #include "encoding.h"
 
+#include "simdutf.h"
 #include "util.h"
 
 #include <workerd/jsg/jsg.h>
@@ -11,6 +12,9 @@
 
 #include <unicode/ucnv.h>
 #include <unicode/utf8.h>
+#include <v8.h>
+
+#include <kj/string.h>
 
 #include <algorithm>
 
@@ -460,38 +464,382 @@ kj::Maybe<jsg::JsString> TextDecoder::decodePtr(
 // =======================================================================================
 // TextEncoder implementation
 
+namespace {
+
+constexpr inline bool isLeadSurrogate(char16_t c) {
+  return 0xD800 <= c && c < 0xDC00;
+}
+
+constexpr inline bool isTrailSurrogate(char16_t c) {
+  return 0xDC00 <= c && c <= 0xDFFF;
+}
+
+// Calculate UTF-8 length from UTF-16 with potentially invalid surrogates.
+// Invalid surrogates are counted as U+FFFD (3 bytes in UTF-8).
+// Uses SIMD for valid portions and falls back to scalar for invalid surrogates.
+size_t utf8LengthFromInvalidUtf16(kj::ArrayPtr<const char16_t> input) {
+  size_t inputPos = 0;
+  size_t utf8Length = 0;
+
+  while (inputPos < input.size()) {
+    // Find the next invalid surrogate using SIMD validation
+    auto result =
+        simdutf::validate_utf16_with_errors(input.begin() + inputPos, input.size() - inputPos);
+
+    if (result.error == simdutf::error_code::SUCCESS) {
+      // Remaining input is valid - calculate length with SIMD
+      utf8Length +=
+          simdutf::utf8_length_from_utf16(input.begin() + inputPos, input.size() - inputPos);
+      break;
+    }
+
+    if (result.error == simdutf::error_code::SURROGATE) {
+      // Calculate length for the valid portion before the error with SIMD
+      if (result.count > 0) {
+        utf8Length += simdutf::utf8_length_from_utf16(input.begin() + inputPos, result.count);
+        inputPos += result.count;
+      }
+
+      // Handle the invalid surrogate at inputPos
+      char16_t c = input[inputPos];
+      if (isLeadSurrogate(c) && inputPos + 1 < input.size() &&
+          isTrailSurrogate(input[inputPos + 1])) {
+        // Valid surrogate pair = 4 bytes in UTF-8
+        utf8Length += 4;
+        inputPos += 2;
+      } else {
+        // Invalid surrogate = U+FFFD (3 bytes)
+        utf8Length += 3;
+        inputPos++;
+      }
+    } else {
+      // Unexpected error - fall back to scalar calculation for safety
+      break;
+    }
+  }
+
+  return utf8Length;
+}
+
+// Encode a single UTF-16 code unit to UTF-8
+inline size_t encodeUtf8CodeUnit(char16_t c, kj::ArrayPtr<char> out) {
+  if (c < 0x80) {
+    out[0] = static_cast<char>(c);
+    return 1;
+  } else if (c < 0x800) {
+    out[0] = static_cast<char>(0xC0 | (c >> 6));
+    out[1] = static_cast<char>(0x80 | (c & 0x3F));
+    return 2;
+  } else {
+    out[0] = static_cast<char>(0xE0 | (c >> 12));
+    out[1] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+    out[2] = static_cast<char>(0x80 | (c & 0x3F));
+    return 3;
+  }
+}
+
+// Encode a valid surrogate pair to UTF-8
+inline void encodeSurrogatePair(char16_t lead, char16_t trail, kj::ArrayPtr<char> out) {
+  uint32_t codepoint = 0x10000 + (((lead & 0x3FF) << 10) | (trail & 0x3FF));
+  out[0] = static_cast<char>(0xF0 | (codepoint >> 18));
+  out[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F));
+  out[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+  out[3] = static_cast<char>(0x80 | (codepoint & 0x3F));
+}
+
+// Convert UTF-16 with potentially invalid surrogates to UTF-8.
+// Invalid surrogates are replaced with U+FFFD.
+// Returns the number of UTF-8 bytes written.
+// Uses SIMD for valid portions and falls back to scalar for invalid surrogates.
+size_t convertInvalidUtf16ToUtf8(kj::ArrayPtr<const char16_t> input, kj::ArrayPtr<char> out) {
+  size_t inputPos = 0;
+  size_t outputPos = 0;
+
+  while (inputPos < input.size()) {
+    // Find the next invalid surrogate using SIMD validation
+    auto result =
+        simdutf::validate_utf16_with_errors(input.begin() + inputPos, input.size() - inputPos);
+
+    if (result.error == simdutf::error_code::SUCCESS) {
+      // Remaining input is valid - convert it all with SIMD
+      outputPos += simdutf::convert_utf16_to_utf8(
+          input.begin() + inputPos, input.size() - inputPos, out.begin() + outputPos);
+      break;
+    }
+
+    if (result.error == simdutf::error_code::SURROGATE) {
+      // Convert the valid portion before the error with SIMD
+      if (result.count > 0) {
+        outputPos += simdutf::convert_valid_utf16_to_utf8(
+            input.begin() + inputPos, result.count, out.begin() + outputPos);
+        inputPos += result.count;
+      }
+
+      // Handle the invalid surrogate at inputPos
+      char16_t c = input[inputPos];
+      if (isLeadSurrogate(c) && inputPos + 1 < input.size() &&
+          isTrailSurrogate(input[inputPos + 1])) {
+        // Valid surrogate pair - encode it (this shouldn't happen if SURROGATE error)
+        encodeSurrogatePair(c, input[inputPos + 1], out.slice(outputPos, out.size()));
+        outputPos += 4;
+        inputPos += 2;
+      } else {
+        // Invalid surrogate - replace with U+FFFD (3 bytes)
+        outputPos += encodeUtf8CodeUnit(0xFFFD, out.slice(outputPos, out.size()));
+        inputPos++;
+      }
+    } else {
+      // Unexpected error - fall back to scalar processing for safety
+      break;
+    }
+  }
+
+  return outputPos;
+}
+
+}  // namespace
+
 jsg::Ref<TextEncoder> TextEncoder::constructor(jsg::Lock& js) {
   return js.alloc<TextEncoder>();
 }
 
-namespace {
-TextEncoder::EncodeIntoResult encodeIntoImpl(
-    jsg::Lock& js, jsg::JsString input, jsg::BufferSource& buffer) {
-  auto result = input.writeInto(
-      js, buffer.asArrayPtr().asChars(), jsg::JsString::WriteFlags::REPLACE_INVALID_UTF8);
-  return TextEncoder::EncodeIntoResult{
-    .read = static_cast<int>(result.read),
-    .written = static_cast<int>(result.written),
-  };
-}
-}  // namespace
+jsg::JsUint8Array TextEncoder::encode(jsg::Lock& js, jsg::Optional<jsg::JsString> input) {
+  jsg::JsString str = input.orDefault(js.str());
+  std::shared_ptr<v8::BackingStore> backingStore;
+  size_t utf8_length = 0;
 
-jsg::BufferSource TextEncoder::encode(jsg::Lock& js, jsg::Optional<jsg::JsString> input) {
-  auto str = input.orDefault(js.str());
-  auto view = JSG_REQUIRE_NONNULL(jsg::BufferSource::tryAlloc(js, str.utf8Length(js)), RangeError,
-      "Cannot allocate space for TextEncoder.encode");
-  [[maybe_unused]] auto result = encodeIntoImpl(js, str, view);
-  KJ_DASSERT(result.written == view.size());
-  return kj::mv(view);
+  // Fast path: check if string is one-byte before creating ValueView
+  if (str.isOneByte(js)) {
+    auto length = str.length(js);
+    // Allocate buffer for Latin-1. Use v8::ArrayBuffer::NewBackingStore to avoid creating
+    // JS objects during conversion.
+    backingStore = js.allocBackingStore(length, jsg::Lock::AllocOption::UNINITIALIZED);
+    auto backingData = reinterpret_cast<kj::byte*>(backingStore->Data());
+
+    [[maybe_unused]] auto writeResult = str.writeInto(js, kj::arrayPtr(backingData, length));
+    KJ_DASSERT(
+        writeResult.written == length, "writeInto must completely overwrite the backing buffer");
+
+    utf8_length =
+        simdutf::utf8_length_from_latin1(reinterpret_cast<const char*>(backingData), length);
+
+    if (utf8_length == length) {
+      // ASCII fast path: no conversion needed, Latin-1 is same as UTF-8 for ASCII
+      auto array = v8::Uint8Array::New(v8::ArrayBuffer::New(js.v8Isolate, backingStore), 0, length);
+      return jsg::JsUint8Array(array);
+    }
+
+    KJ_DASSERT(utf8_length > length);
+
+    // Need to convert Latin-1 to UTF-8
+    std::shared_ptr<v8::BackingStore> backingStore2 =
+        js.allocBackingStore(utf8_length, jsg::Lock::AllocOption::UNINITIALIZED);
+    [[maybe_unused]] auto written =
+        simdutf::convert_latin1_to_utf8(reinterpret_cast<const char*>(backingData), length,
+            reinterpret_cast<char*>(backingStore2->Data()));
+    KJ_DASSERT(utf8_length == written);
+    auto array =
+        v8::Uint8Array::New(v8::ArrayBuffer::New(js.v8Isolate, backingStore2), 0, utf8_length);
+    return jsg::JsUint8Array(array);
+  }
+
+  // Two-byte string path
+  {
+    // Note that ValueView flattens the string, if it's not already flattened
+    v8::String::ValueView view(js.v8Isolate, str);
+    // Two-byte string path. V8 uses UTF-16LE encoding internally for strings with code points
+    // > U+00FF. Check if the UTF-16 is valid (no unpaired surrogates) to determine the path.
+    auto data = reinterpret_cast<const char16_t*>(view.data16());
+
+    if (simdutf::validate_utf16le(data, view.length())) {
+      // Common case: valid UTF-16, convert directly to UTF-8
+      utf8_length = simdutf::utf8_length_from_utf16le(data, view.length());
+      backingStore = js.allocBackingStore(utf8_length, jsg::Lock::AllocOption::UNINITIALIZED);
+      [[maybe_unused]] auto written = simdutf::convert_utf16le_to_utf8(
+          data, view.length(), reinterpret_cast<char*>(backingStore->Data()));
+      KJ_DASSERT(written == utf8_length);
+    } else {
+      // Invalid UTF-16 with unpaired surrogates. Per the Encoding Standard,
+      // unpaired surrogates must be replaced with U+FFFD (replacement character).
+      // Use custom conversion that handles invalid surrogates without creating an
+      // intermediate well-formed UTF-16 buffer.
+      auto inputArray = kj::ArrayPtr<const char16_t>(data, view.length());
+      utf8_length = utf8LengthFromInvalidUtf16(inputArray);
+      backingStore = js.allocBackingStore(utf8_length, jsg::Lock::AllocOption::UNINITIALIZED);
+      auto outputArray =
+          kj::ArrayPtr<char>(reinterpret_cast<char*>(backingStore->Data()), utf8_length);
+      convertInvalidUtf16ToUtf8(inputArray, outputArray);
+    }
+  }  // ValueView destroyed here, releasing the heap lock
+
+  // Now that ValueView is destroyed and the heap lock is released, it's safe to create V8 objects.
+  // Create the Uint8Array from the raw v8::BackingStore.
+  auto array =
+      v8::Uint8Array::New(v8::ArrayBuffer::New(js.v8Isolate, backingStore), 0, utf8_length);
+  return jsg::JsUint8Array(array);
 }
+
+namespace {
+
+// Binary search to find how many Latin-1 characters fit when converted to UTF-8.
+// Latin-1 bytes 0x00-0x7F encode as 1 UTF-8 byte, 0x80-0xFF encode as 2 UTF-8 bytes.
+size_t findBestFitLatin1(const char* data, size_t length, size_t bufferSize) {
+  size_t left = 0;
+  size_t right = length;
+  size_t bestFit = 0;
+
+  while (left <= right) {
+    size_t mid = left + (right - left) / 2;
+    if (mid == 0) break;
+
+    size_t midUtf8Length = simdutf::utf8_length_from_latin1(data, mid);
+    if (midUtf8Length <= bufferSize) {
+      bestFit = mid;
+      left = mid + 1;
+    } else {
+      right = mid - 1;
+    }
+  }
+
+  return bestFit;
+}
+
+// Binary search to find how many UTF-16 code units fit when converted to UTF-8.
+// Ensures surrogate pairs (0xD800-0xDFFF) are never split across the boundary.
+size_t findBestFitUtf16(const char16_t* data, size_t length, size_t bufferSize) {
+  size_t left = 0;
+  size_t right = length;
+  size_t bestFit = 0;
+
+  while (left <= right) {
+    size_t mid = left + (right - left) / 2;
+    if (mid == 0) break;
+
+    // Don't split surrogate pairs - adjust backwards if mid lands after a high surrogate
+    size_t adjustedMid = mid;
+    if (adjustedMid > 0 && adjustedMid < length) {
+      char16_t prev = data[adjustedMid - 1];
+      if (prev >= 0xD800 && prev < 0xDC00) {
+        adjustedMid--;
+      }
+    }
+
+    if (adjustedMid == 0) {
+      right = 0;
+      break;
+    }
+
+    size_t midUtf8Length = simdutf::utf8_length_from_utf16(data, adjustedMid);
+    if (midUtf8Length <= bufferSize) {
+      bestFit = adjustedMid;
+      left = adjustedMid + 1;
+    } else {
+      right = adjustedMid - 1;
+    }
+  }
+
+  return bestFit;
+}
+
+// Binary search to find how many UTF-16 code units with invalid surrogates fit when converted to UTF-8.
+// Ensures surrogate pairs are never split, and unpaired surrogates are replaced with U+FFFD.
+size_t findBestFitInvalidUtf16(const char16_t* data, size_t length, size_t bufferSize) {
+  size_t left = 0;
+  size_t right = length;
+  size_t bestFit = 0;
+
+  while (left <= right) {
+    size_t mid = left + (right - left) / 2;
+    if (mid == 0) break;
+
+    // Don't split surrogate pairs - adjust backwards if mid lands after a high surrogate
+    size_t adjustedMid = mid;
+    if (adjustedMid > 0 && adjustedMid < length) {
+      char16_t prev = data[adjustedMid - 1];
+      if (prev >= 0xD800 && prev < 0xDC00) {
+        adjustedMid--;
+      }
+    }
+
+    if (adjustedMid == 0) {
+      right = 0;
+      break;
+    }
+
+    size_t midUtf8Length = utf8LengthFromInvalidUtf16(kj::arrayPtr(data, adjustedMid));
+    if (midUtf8Length <= bufferSize) {
+      bestFit = adjustedMid;
+      left = adjustedMid + 1;
+    } else {
+      right = adjustedMid - 1;
+    }
+  }
+
+  return bestFit;
+}
+
+}  // namespace
 
 TextEncoder::EncodeIntoResult TextEncoder::encodeInto(
     jsg::Lock& js, jsg::JsString input, jsg::JsUint8Array buffer) {
-  auto result = input.writeInto(
-      js, buffer.asArrayPtr<char>(), jsg::JsString::WriteFlags::REPLACE_INVALID_UTF8);
+  auto outputBuf = buffer.asArrayPtr<char>();
+  size_t bufferSize = outputBuf.size();
+
+  v8::String::ValueView view(js.v8Isolate, input);
+  uint32_t length = view.length();
+
+  if (view.is_one_byte()) {
+    // Latin-1 path: characters 0x00-0x7F encode as 1 UTF-8 byte, 0x80-0xFF as 2 bytes
+    auto data = reinterpret_cast<const char*>(view.data8());
+
+    // Fast path: avoid length calculation when we can prove the string fits.
+    // Check worst-case (2x), ASCII (1:1), or calculate exact length as fallback.
+    size_t read = length;
+    if (!(length * 2 <= bufferSize ||
+            (length <= bufferSize && simdutf::validate_ascii(data, length)) ||
+            simdutf::utf8_length_from_latin1(data, length) <= bufferSize)) {
+      // Binary search to find how many characters fit
+      read = findBestFitLatin1(data, length, bufferSize);
+    }
+
+    size_t written = simdutf::convert_latin1_to_utf8(data, read, outputBuf.begin());
+    return TextEncoder::EncodeIntoResult{
+      .read = static_cast<int>(read),
+      .written = static_cast<int>(written),
+    };
+  }
+
+  // UTF-16 path: validate to ensure spec compliance (replace invalid surrogates with U+FFFD)
+  auto data = reinterpret_cast<const char16_t*>(view.data16());
+
+  if (simdutf::validate_utf16(data, length)) {
+    // Valid UTF-16: use fast SIMD conversion
+    // Fast path: skip length calculation if worst-case UTF-8 size fits (3 bytes per code unit)
+    size_t read = length;
+    if (!(length * 3 <= bufferSize ||
+            simdutf::utf8_length_from_utf16(data, length) <= bufferSize)) {
+      read = findBestFitUtf16(data, length, bufferSize);
+    }
+
+    size_t written = simdutf::convert_utf16_to_utf8(data, read, outputBuf.begin());
+    return TextEncoder::EncodeIntoResult{
+      .read = static_cast<int>(read),
+      .written = static_cast<int>(written),
+    };
+  }
+
+  // Invalid UTF-16: convert directly to UTF-8, replacing unpaired surrogates with U+FFFD
+  // Fast path: skip length calculation if worst-case UTF-8 size fits (3 bytes per code unit)
+  size_t read = length;
+  if (!(length * 3 <= bufferSize ||
+          utf8LengthFromInvalidUtf16(kj::arrayPtr(data, length)) <= bufferSize)) {
+    read = findBestFitInvalidUtf16(data, length, bufferSize);
+  }
+
+  size_t written = convertInvalidUtf16ToUtf8(kj::arrayPtr(data, read), outputBuf);
   return TextEncoder::EncodeIntoResult{
-    .read = static_cast<int>(result.read),
-    .written = static_cast<int>(result.written),
+    .read = static_cast<int>(read),
+    .written = static_cast<int>(written),
   };
 }
 

@@ -280,6 +280,7 @@ class JsString final: public JsBase<v8::String, JsString> {
   int hashCode() const;
 
   bool isFlat() const;
+  bool isOneByte(Lock& js) const KJ_WARN_UNUSED_RESULT;
   bool containsOnlyOneByte() const;
 
   bool operator==(const JsString& other) const;
@@ -986,6 +987,10 @@ inline void JsObject::delete_(Lock& js, kj::StringPtr name) {
 
 inline int JsString::length(jsg::Lock& js) const {
   return inner->Length();
+}
+
+inline bool JsString::isOneByte(jsg::Lock& js) const {
+  return inner->IsOneByte();
 }
 
 inline size_t JsString::utf8Length(jsg::Lock& js) const {
