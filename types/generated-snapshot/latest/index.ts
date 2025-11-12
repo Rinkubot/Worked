@@ -9659,6 +9659,7 @@ export declare namespace CloudflareWorkersModule {
   }
   export function waitUntil(promise: Promise<unknown>): void;
   export const env: Cloudflare.Env;
+  export const exports: Cloudflare.Exports;
 }
 export interface SecretsStoreSecret {
   /**

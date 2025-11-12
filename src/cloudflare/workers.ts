@@ -7,6 +7,7 @@
 
 import entrypoints from 'cloudflare-internal:workers';
 import innerEnv from 'cloudflare-internal:env';
+import innerExports from 'cloudflare-internal:exports';
 
 export const WorkerEntrypoint = entrypoints.WorkerEntrypoint;
 export const DurableObject = entrypoints.DurableObject;
@@ -85,6 +86,48 @@ export const env = new Proxy(
       prop: string | symbol
     ): PropertyDescriptor | undefined {
       const inner = innerEnv.getCurrent();
+      if (inner) {
+        return Reflect.getOwnPropertyDescriptor(inner, prop);
+      }
+      return undefined;
+    },
+  }
+);
+
+// A proxy for the worker exports. The proxy provides access to the exports
+// from the worker's main module. This is read-only.
+export const exports = new Proxy(
+  {},
+  {
+    get(_: unknown, prop: string | symbol): unknown {
+      const inner = innerExports.getCurrent();
+      if (inner) {
+        return Reflect.get(inner, prop);
+      }
+      return undefined;
+    },
+
+    has(_: unknown, prop: string | symbol): boolean {
+      const inner = innerExports.getCurrent();
+      if (inner) {
+        return Reflect.has(inner, prop);
+      }
+      return false;
+    },
+
+    ownKeys(_: unknown): ArrayLike<string | symbol> {
+      const inner = innerExports.getCurrent();
+      if (inner) {
+        return Reflect.ownKeys(inner);
+      }
+      return [];
+    },
+
+    getOwnPropertyDescriptor(
+      _: unknown,
+      prop: string | symbol
+    ): PropertyDescriptor | undefined {
+      const inner = innerExports.getCurrent();
       if (inner) {
         return Reflect.getOwnPropertyDescriptor(inner, prop);
       }

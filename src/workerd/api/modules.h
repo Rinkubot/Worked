@@ -36,6 +36,18 @@ class EnvModule final: public jsg::Object {
   }
 };
 
+class ExportsModule final: public jsg::Object {
+ public:
+  ExportsModule() = default;
+  ExportsModule(jsg::Lock&, const jsg::Url&) {}
+
+  kj::Maybe<jsg::JsObject> getCurrent(jsg::Lock& js);
+
+  JSG_RESOURCE_TYPE(ExportsModule) {
+    JSG_METHOD(getCurrent);
+  }
+};
+
 template <class Registry>
 void registerModules(Registry& registry, auto featureFlags) {
   node::registerNodeJsCompatModules(registry, featureFlags);
@@ -56,6 +68,8 @@ void registerModules(Registry& registry, auto featureFlags) {
   registerTracingModule(registry, featureFlags);
   registry.template addBuiltinModule<EnvModule>(
       "cloudflare-internal:env", workerd::jsg::ModuleRegistry::Type::INTERNAL);
+  registry.template addBuiltinModule<ExportsModule>(
+      "cloudflare-internal:exports", workerd::jsg::ModuleRegistry::Type::INTERNAL);
   registry.template addBuiltinModule<FileSystemModule>(
       "cloudflare-internal:filesystem", workerd::jsg::ModuleRegistry::Type::INTERNAL);
 }
@@ -89,6 +103,7 @@ void registerBuiltinModules(jsg::modules::ModuleRegistry::Builder& builder, auto
     jsg::modules::ModuleBundle::BuiltinBuilder builtinsBuilder(
         jsg::modules::ModuleBundle::BuiltinBuilder::Type::BUILTIN_ONLY);
     builtinsBuilder.addObject<EnvModule, TypeWrapper>("cloudflare-internal:env"_url);
+    builtinsBuilder.addObject<ExportsModule, TypeWrapper>("cloudflare-internal:exports"_url);
     builtinsBuilder.addObject<FileSystemModule, TypeWrapper>("cloudflare-internal:filesystem"_url);
     jsg::modules::ModuleBundle::getBuiltInBundleFromCapnp(builtinsBuilder, CLOUDFLARE_BUNDLE);
     builder.add(builtinsBuilder.finish());

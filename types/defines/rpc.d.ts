@@ -353,6 +353,7 @@ declare namespace CloudflareWorkersModule {
   export function waitUntil(promise: Promise<unknown>): void;
 
   export const env: Cloudflare.Env;
+  export const exports: Cloudflare.Exports;
 }
 
 declare module 'cloudflare:workers' {

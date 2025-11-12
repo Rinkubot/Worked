@@ -141,6 +141,7 @@ JSG_DECLARE_ISOLATE_TYPE(JsgWorkerdIsolate,
     EW_PERFORMANCE_ISOLATE_TYPES,
     EW_TRACING_MODULE_ISOLATE_TYPES,
     workerd::api::EnvModule,
+    workerd::api::ExportsModule,
 
     jsg::TypeWrapperExtension<PromiseWrapper>,
     jsg::InjectConfiguration<CompatibilityFlags::Reader>,
