@@ -4,6 +4,8 @@
 
 #include "io-context.h"
 
+#include <workerd/api/events.h>
+#include <workerd/api/global-scope.h>
 #include <workerd/io/io-gate.h>
 #include <workerd/io/tracer.h>
 #include <workerd/io/worker.h>
@@ -583,6 +585,14 @@ class IoContext::PendingEvent: public kj::Refcounted {
 };
 
 IoContext::~IoContext() noexcept(false) {
+  // Dispatch unload event on ExecutionContext if it was attached
+  KJ_IF_SOME(ctx, executionContext) {
+    worker->runInUnloadScope([ctx = kj::mv(ctx)](jsg::Lock& js) mutable {
+      auto event = js.alloc<api::Event>("unload"_kjc);
+      ctx->dispatchEvent(js, kj::mv(event));
+    });
+  }
+
   if (!canceler.isEmpty()) {
     KJ_IF_SOME(e, abortException) {
       // Assume the abort exception is why we are canceling.

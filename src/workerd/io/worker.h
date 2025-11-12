@@ -185,6 +185,10 @@ class Worker: public kj::AtomicRefcounted {
 
   inline auto runInLockScope(LockType lockType, auto func) const;
 
+  // Helper for running unload handlers. Acquires a synchronous lock, executes the callback
+  // with SuppressIoContextScope, then clears any queued microtasks.
+  void runInUnloadScope(kj::Function<void(jsg::Lock&)> func) const;
+
   class AsyncLock;
 
   // Places this thread into the queue of threads which are interested in locking this isolate,
@@ -1000,6 +1004,9 @@ class Worker::Actor final: public kj::Refcounted {
   kj::Promise<WorkerInterface::ScheduleAlarmResult> scheduleAlarm(kj::Date scheduledTime);
 
   kj::Own<Worker::Actor> addRef();
+
+  // Reference to the DurableObjectState for this actor, used to dispatch unload events
+  kj::Maybe<jsg::Ref<api::DurableObjectState>> durableObjectState;
 
  private:
   kj::Promise<WorkerInterface::ScheduleAlarmResult> handleAlarm(kj::Date scheduledTime);

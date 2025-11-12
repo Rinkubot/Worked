@@ -2390,6 +2390,20 @@ class Lock {
     return *reinterpret_cast<Lock*>(v8Isolate->GetData(SET_DATA_LOCK));
   }
 
+  // Check if the current V8 isolate is locked, returning the lock if it is.
+  // Returns kj::none if no lock is held on the current isolate.
+  static kj::Maybe<Lock&> tryGet() {
+    auto* v8Isolate = v8::Isolate::TryGetCurrent();
+    if (v8Isolate == nullptr) {
+      return kj::none;
+    }
+    auto* lockPtr = v8Isolate->GetData(SET_DATA_LOCK);
+    if (lockPtr == nullptr) {
+      return kj::none;
+    }
+    return *reinterpret_cast<Lock*>(lockPtr);
+  }
+
   // TODO(someday): A clang-tidy rule to enforce use of Lock::current over
   // v8::Isolate::GetCurrent would be helpful.
   static Lock& current() {
