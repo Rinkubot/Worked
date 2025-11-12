@@ -16,7 +16,6 @@
 #include <workerd/io/actor-sqlite.h>
 #include <workerd/io/features.h>
 #include <workerd/io/hibernation-manager.h>
-#include <workerd/io/io-context.h>
 #include <workerd/jsg/jsg.h>
 #include <workerd/jsg/ser.h>
 #include <workerd/jsg/util.h>

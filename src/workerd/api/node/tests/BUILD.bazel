@@ -1,5 +1,5 @@
 load("@aspect_rules_js//js:defs.bzl", "js_binary")
-load("//:build/wd_golden_test.bzl", "wd_golden_test")
+load("//:build/wd_stdio_snapshot_test.bzl", "wd_stdio_snapshot_test")
 load("//:build/wd_test.bzl", "wd_test")
 
 wd_test(
@@ -245,13 +245,13 @@ wd_test(
     data = ["process-legacy-nodejs-test.js"],
 )
 
-wd_golden_test(
+wd_stdio_snapshot_test(
     src = "process-stdio-nodejs-test.wd-test",
     args = ["--experimental"],
     data = ["process-stdio-nodejs-test.js"],
 )
 
-wd_golden_test(
+wd_stdio_snapshot_test(
     src = "process-stdio-fs-nodejs-test.wd-test",
     args = ["--experimental"],
     data = ["process-stdio-fs-nodejs-test.js"],

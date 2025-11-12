@@ -1,16 +1,16 @@
 """
-Macro for golden output tests that verify stdout/stderr against expected files.
+Macro for stdio snapshot tests that verify stdout/stderr against expected files.
 """
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-def wd_golden_test(
+def wd_stdio_snapshot_test(
         src,
         data = [],
         name = None,
         args = [],
         **kwargs):
-    """Rule to define tests that verify workerd output against golden files.
+    """Rule to define tests that verify workerd output against stdio snapshot files.
 
     This macro simplifies testing workerd output by automatically inferring
     the expected output file paths from the test name.
@@ -63,7 +63,7 @@ def wd_golden_test(
 
     sh_test(
         name = test_name,
-        srcs = ["//:build/test_golden_output.sh"],
+        srcs = ["//:build/test_stdio_snapshot.sh"],
         args = test_args,
         data = test_data,
         **kwargs

@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Generic test script to verify workerd test output against golden files
-# Usage: test_golden_output.sh WORKERD_BINARY TEST_CONFIG EXPECTED_STDOUT EXPECTED_STDERR [EXTRA_ARGS...]
+# Generic test script to verify workerd test output against stdio snapshot files
+# Usage: test_stdio_snapshot.sh WORKERD_BINARY TEST_CONFIG EXPECTED_STDOUT EXPECTED_STDERR [EXTRA_ARGS...]
 set -euo pipefail
 
 # Arguments
@@ -57,4 +57,4 @@ if ! diff -u <(normalize_line_numbers "$EXPECTED_STDOUT" | tr -d '\r') \
     exit 1
 fi
 
-echo "PASS: All output matches golden files"
+echo "PASS: All output matches stdio snapshot files"

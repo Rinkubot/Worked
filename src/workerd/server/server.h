@@ -132,7 +132,7 @@ class Server final: private kj::TaskSet::ErrorHandler {
 
   Worker::LoggingOptions loggingOptions;
 
-  kj::Duration actorInactivityTimeout = 10 * kj::SECONDS;
+  kj::Duration actorInactivityTimeout;
 
   kj::Own<api::MemoryCacheProvider> memoryCacheProvider;
 
